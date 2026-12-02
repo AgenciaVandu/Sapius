@@ -145,11 +145,11 @@ class AuthController extends Controller
     {
         $user = $request->user();
         if ($user) {
-            $action = $request->input('action', 'Unknown');
-            $details = $request->input('details', 'Electron App');
+            $action = (string) ($request->input('action') ?: $request->input('reason') ?: 'Unknown');
+            $rawDetails = (string) ($request->input('details') ?: $request->input('reason') ?: '');
             $points = 10; // Default
 
-            $isFeedbackMode = ($details === 'Feedback Mode');
+            $isFeedbackMode = $request->boolean('feedback_mode') || $request->boolean('feedbackMode') || ($rawDetails === 'Feedback Mode');
 
             // Map actions to severity points (Threshold = 100)
             if (in_array($action, ['Copy', 'Cut', 'Paste', 'PrintScreen', 'Save', 'View Source', 'Snipping Tool', 'Mac Screenshot'])) {
@@ -168,9 +168,9 @@ class AuthController extends Controller
                 $points = 0;
             }
 
-            if ($isFeedbackMode && $points > 0) {
+            $graveBlock = ($isFeedbackMode && $points > 0);
+            if ($graveBlock) {
                 $points = 100;
-                $details = "se tocaron teclas prohibidas en la retro y es un bloqueo grabe";
             }
 
             $user->strikes += $points;
@@ -183,10 +183,38 @@ class AuthController extends Controller
 
             $user->save();
 
+            $summary = trim($rawDetails);
+            if ($summary === '' || strcasecmp($summary, 'Feedback Mode') === 0 || strcasecmp($summary, 'Electron App') === 0) {
+                $summary = $action;
+            }
+
+            $encodedDetails = \App\Helpers\StrikeDetailsHelper::encode([
+                'action' => $action,
+                'summary' => $summary,
+                'key' => $request->input('key'),
+                'code' => $request->input('code'),
+                'combo' => $request->input('combo'),
+                'modifiers' => $request->input('modifiers', []),
+                'event_type' => $request->input('event_type'),
+                'screen' => $request->input('screen'),
+                'screen_type' => $request->input('screen_type'),
+                'course' => $request->input('course'),
+                'resource' => $request->input('resource'),
+                'location_detail' => $request->input('location_detail'),
+                'url' => $request->input('url'),
+                'points' => $points,
+                'total_strikes' => (int) $user->strikes,
+                'feedback_mode' => $isFeedbackMode,
+                'grave_block' => $graveBlock,
+                'source' => 'production',
+                'client' => $request->input('client', 'Electron'),
+                'os' => $request->input('os'),
+            ]);
+
             \App\Models\UserStrikeHistory::create([
                 'user_id' => $user->id,
                 'action' => $action,
-                'details' => $details,
+                'details' => $encodedDetails,
             ]);
 
             return response()->json([
@@ -246,7 +274,8 @@ class AuthController extends Controller
         $avgSeverity = $itemsCount > 0 ? $totalSeverity / $itemsCount : 0;
 
         $isGraveBlock = $recentHistory->contains(function ($h) {
-            return strpos($h->details, 'retro') !== false && strpos($h->details, 'grabe') !== false;
+            $decoded = \App\Helpers\StrikeDetailsHelper::decode($h->details, $h->action);
+            return !empty($decoded['grave_block']);
         });
 
         if ($isGraveBlock) {

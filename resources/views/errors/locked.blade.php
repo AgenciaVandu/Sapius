@@ -49,7 +49,8 @@
         $avgSeverity = $itemsCount > 0 ? $totalSeverity / $itemsCount : 0;
 
         $isGraveBlock = $recentHistory->contains(function ($h) {
-            return strpos($h->details, 'retro') !== false && strpos($h->details, 'grabe') !== false;
+            $decoded = \App\Helpers\StrikeDetailsHelper::decode($h->details, $h->action);
+            return !empty($decoded['grave_block']);
         });
 
         $semaphoreColor = '#28a745'; // Green
@@ -146,58 +147,32 @@
                                 <tbody>
                                     @foreach ($history as $record)
                                         @php
-                                            $actionDisplay = $record->action;
+                                            $decoded = \App\Helpers\StrikeDetailsHelper::decode($record->details, $record->action);
                                             $visual = '';
 
-                                            // Determine Visual for Action
-                                            if (Str::contains($record->action, 'Right Click')) {
-                                                $visual =
-                                                    '<div class="mouse-icon"><div class="mouse-btn left"></div><div class="mouse-btn right active"></div></div> <span class="align-middle">Clic Derecho</span>';
+                                            if (!empty($decoded['combo'])) {
+                                                $visual = \App\Helpers\StrikeDetailsHelper::renderKeyBadgesHtml($decoded['combo'], 'kbd-key');
+                                            } elseif (Str::contains($record->action, 'Right Click')) {
+                                                $visual = '<span class="kbd-key">Clic Derecho</span>';
                                             } elseif (Str::contains($record->action, 'PrintScreen')) {
-                                                $visual =
-                                                    '<span class="kbd-key">PrtScn</span> <span class="align-middle pl-2">Captura de Pantalla</span>';
+                                                $visual = '<span class="kbd-key">PrtScn</span>';
                                             } elseif ($record->action == 'F12' || $record->action == 'DevTools') {
-                                                $visual =
-                                                    '<span class="kbd-key">F12</span> <span class="align-middle pl-2">Herramientas de Desarrollo</span>';
-                                            } elseif (Str::contains($record->action, 'Copy')) {
-                                                $visual =
-                                                    '<span class="kbd-key">Ctrl</span> + <span class="kbd-key">C</span> <span class="align-middle pl-2">Copiar Contenido</span>';
-                                            } elseif (Str::contains($record->action, 'Paste')) {
-                                                $visual =
-                                                    '<span class="kbd-key">Ctrl</span> + <span class="kbd-key">V</span> <span class="align-middle pl-2">Pegar Contenido</span>';
-                                            } elseif (Str::contains($record->action, 'Cut')) {
-                                                $visual =
-                                                    '<span class="kbd-key">Ctrl</span> + <span class="kbd-key">X</span> <span class="align-middle pl-2">Cortar Contenido</span>';
-                                            } elseif (Str::contains($record->action, 'Shortcut')) {
-                                                // Extract key from "Shortcut x"
-                                                $key = strtoupper(str_replace('Shortcut ', '', $record->action));
-                                                $visual =
-                                                    '<span class="kbd-key">Ctrl</span> + <span class="kbd-key">' .
-                                                    $key .
-                                                    '</span> <span class="align-middle pl-2">Atajo de Teclado</span>';
-                                            } elseif (Str::contains($record->action, 'Mac Screenshot')) {
-                                                $visual =
-                                                    '<span class="kbd-key">Cmd</span> + <span class="kbd-key">Shift</span> + <span class="kbd-key">3/4</span> <span class="align-middle pl-2">Captura en Mac</span>';
-                                            } elseif (Str::contains($record->action, 'Snipping Tool')) {
-                                                $visual =
-                                                    '<span class="kbd-key">Win</span> + <span class="kbd-key">Shift</span> + <span class="kbd-key">S</span> <span class="align-middle pl-2">Recortes (Snipping Tool)</span>';
-                                            } elseif (Str::contains($record->action, 'Restricted Key')) {
-                                                // Try to guess key from details if available or just generic
-                                                $visual =
-                                                    '<span class="kbd-key"><i class="fas fa-ban"></i></span> <span class="align-middle pl-2">Tecla Restringida / Shift</span>';
-                                            } elseif (Str::contains($record->action, 'Volume')) {
-                                                $visual =
-                                                    '<i class="fas fa-volume-up fa-lg text-muted"></i> <span class="align-middle pl-2">Ajuste de Volumen</span>';
+                                                $visual = '<span class="kbd-key">F12</span>';
                                             } else {
-                                                // Generic Keyboard visual
-                                                $visual = '<span class="kbd-key">' . $record->action . '</span>';
+                                                $visual = '<span class="kbd-key">' . e($record->action) . '</span>';
                                             }
+
+                                            $locationParts = array_filter([$decoded['screen'], $decoded['resource'] ?: $decoded['course']]);
                                         @endphp
                                         <tr>
                                             <td class="align-middle">{{ $record->created_at->format('H:i:s') }}</td>
-                                            <td class="text-danger font-weight-bold align-middle">{!! $visual !!}
+                                            <td class="text-danger font-weight-bold align-middle">{!! $visual !!}</td>
+                                            <td class="align-middle text-muted">
+                                                @if(!empty($locationParts))
+                                                    <div class="font-weight-bold text-dark small">{{ implode(' · ', $locationParts) }}</div>
+                                                @endif
+                                                <div>{{ $decoded['summary'] }}</div>
                                             </td>
-                                            <td class="align-middle text-muted">{{ $record->details }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>

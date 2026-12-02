@@ -140,13 +140,33 @@ acceso permanente a la plataforma."
 
 
         // --- NUEVO SISTEMA DE ADVERTENCIA CON CONTADOR (Conectado al Backend) ---
+        window.sapiusCustomSecurityActive = true;
         const overlay = document.getElementById('warning-overlay');
         const contador = document.getElementById('contador-intentos');
         const registerStrikeEndpoint = "{{ route('alumno.register-strike') }}";
         let isFinalizing = false;
 
-        function registerExamStrike(reason) {
+        function registerExamStrike(reason, summary, eventObj) {
             if (isFinalizing) return;
+
+            const payload = window.SapiusSecurity
+                ? window.SapiusSecurity.buildPayload(reason, summary || reason, eventObj, {
+                    screen: 'Retroalimentación de Simulador',
+                    screen_type: 'feedback',
+                    course: @json(optional(optional(optional($examen->Prueba)->Leccion)->Curso)->titulo ?? ''),
+                    resource: @json(optional($examen->Prueba)->titulo ?? ''),
+                    feedback_mode: true
+                })
+                : {
+                    action: reason,
+                    details: summary || 'Feedback Mode',
+                    feedback_mode: true,
+                    screen: 'Retroalimentación de Simulador',
+                    screen_type: 'feedback',
+                    course: @json(optional(optional(optional($examen->Prueba)->Leccion)->Curso)->titulo ?? ''),
+                    resource: @json(optional($examen->Prueba)->titulo ?? ''),
+                    url: window.location.pathname + window.location.search
+                };
 
             fetch(registerStrikeEndpoint, {
                     method: 'POST',
@@ -155,10 +175,7 @@ acceso permanente a la plataforma."
                         'X-CSRF-TOKEN': "{{ csrf_token() }}",
                         'Accept': 'application/json'
                     },
-                    body: JSON.stringify({
-                        action: reason,
-                        details: 'Feedback Mode'
-                    })
+                    body: JSON.stringify(payload)
                 })
                 .then(response => response.json())
                 .then(data => {
@@ -259,14 +276,14 @@ acceso permanente a la plataforma."
                 // Volume Keys
                 if (['AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute'].includes(e.key)) {
                     e.preventDefault();
-                    registerExamStrike('Volume Key');
+                    registerExamStrike('Volume Key', 'Tecla de volumen bloqueada en retroalimentación', e);
                     return;
                 }
 
                 // Windows PrintScreen
                 if (e.key === 'PrintScreen' || e.keyCode === 44) {
                     e.preventDefault();
-                    registerExamStrike("PrintScreen");
+                    registerExamStrike("PrintScreen", 'Intento de captura de pantalla (ImprPant) en retroalimentación', e);
                     return;
                 }
 
@@ -276,14 +293,14 @@ acceso permanente a la plataforma."
                 // Mac Screenshots: Cmd+Shift+3, 4, 5
                 if (isMac && e.metaKey && e.shiftKey && ['3', '4', '5'].includes(e.key)) {
                     e.preventDefault();
-                    registerExamStrike("Mac Screenshot");
+                    registerExamStrike("Mac Screenshot", 'Intento de captura en Mac durante retroalimentación', e);
                     return;
                 }
 
                 // Windows Snipping Tool (Win + Shift + S)
                 if (!isMac && e.metaKey && e.shiftKey && (e.key === 's' || e.key === 'S')) {
                     e.preventDefault();
-                    registerExamStrike("Snipping Tool");
+                    registerExamStrike("Snipping Tool", 'Intento de captura con Herramienta de Recortes en retroalimentación', e);
                     return;
                 }
 
@@ -291,7 +308,7 @@ acceso permanente a la plataforma."
 
                 if (isCtrlOfTheOS || e.key === 'Shift' || e.shiftKey || restrictedKeys.includes(e.key)) {
                     e.preventDefault();
-                    registerExamStrike("Restricted Key / Modifier");
+                    registerExamStrike("Restricted Key / Modifier", 'Se tocaron teclas prohibidas en retroalimentación', e);
                     return;
                 }
 

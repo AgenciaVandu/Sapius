@@ -209,13 +209,38 @@ acceso permanente a la plataforma."
         }
 
         // --- NUEVO SISTEMA DE ADVERTENCIA CON CONTADOR (Conectado al Backend) ---
+        window.sapiusCustomSecurityActive = true;
         const overlay = document.getElementById('warning-overlay');
         const contador = document.getElementById('contador-intentos');
         const registerStrikeEndpoint = "{{ route('alumno.register-strike') }}"; // Use global route
         let isFinalizing = false;
 
-        function registerExamStrike(reason) {
+        function getCurrentExamPageLabel() {
+            const activeBtn = document.querySelector('.recuadro-paginacion.active, .recuadro-paginacion.btn-primary');
+            return activeBtn ? ('Página ' + (activeBtn.getAttribute('data-page') || activeBtn.textContent.trim())) : null;
+        }
+
+        function registerExamStrike(reason, summary, eventObj) {
             if (isFinalizing) return;
+
+            const payload = window.SapiusSecurity
+                ? window.SapiusSecurity.buildPayload(reason, summary || reason, eventObj, {
+                    screen: 'Simulador / Examen',
+                    screen_type: 'exam',
+                    course: @json(optional(optional($prueba->Leccion)->Curso)->titulo ?? ''),
+                    resource: @json($prueba->titulo ?? ''),
+                    location_detail: getCurrentExamPageLabel()
+                })
+                : {
+                    action: reason,
+                    details: summary || 'Exam Mode',
+                    screen: 'Simulador / Examen',
+                    screen_type: 'exam',
+                    course: @json(optional(optional($prueba->Leccion)->Curso)->titulo ?? ''),
+                    resource: @json($prueba->titulo ?? ''),
+                    location_detail: getCurrentExamPageLabel(),
+                    url: window.location.pathname + window.location.search
+                };
 
             // Call backend to register strike and get weighted score
             fetch(registerStrikeEndpoint, {
@@ -225,10 +250,7 @@ acceso permanente a la plataforma."
                         'X-CSRF-TOKEN': "{{ csrf_token() }}",
                         'Accept': 'application/json'
                     },
-                    body: JSON.stringify({
-                        action: reason,
-                        details: 'Exam Mode'
-                    })
+                    body: JSON.stringify(payload)
                 })
                 .then(response => response.json())
                 .then(data => {
@@ -318,14 +340,14 @@ acceso permanente a la plataforma."
             // Volume Keys - Handled as Low Severity
             if (['AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute'].includes(e.key)) {
                 e.preventDefault();
-                registerExamStrike('Volume Key');
+                registerExamStrike('Volume Key', 'Tecla de volumen bloqueada', e);
                 return;
             }
 
             // Windows PrintScreen
             if (e.key === 'PrintScreen' || e.keyCode === 44) {
                 e.preventDefault();
-                registerExamStrike("PrintScreen");
+                registerExamStrike("PrintScreen", 'Intento de captura de pantalla (ImprPant)', e);
                 return;
             }
 
@@ -335,32 +357,22 @@ acceso permanente a la plataforma."
             // Mac Screenshots: Cmd+Shift+3, 4, 5
             if (isMac && e.metaKey && e.shiftKey && ['3', '4', '5'].includes(e.key)) {
                 e.preventDefault();
-                registerExamStrike("Mac Screenshot");
+                registerExamStrike("Mac Screenshot", 'Intento de captura en Mac', e);
                 return;
             }
 
             // Windows Snipping Tool (Win + Shift + S)
             if (!isMac && e.metaKey && e.shiftKey && (e.key === 's' || e.key === 'S')) {
                 e.preventDefault();
-                registerExamStrike("Snipping Tool");
+                registerExamStrike("Snipping Tool", 'Intento de captura con Herramienta de Recortes', e);
                 return;
             }
-
-            // Block Ctrl/Cmd + P (Print), S (Save), C (Copy)
-            // In exam, we might want to be strict about ANY Ctrl/Cmd combo except maybe specialized ones?
-            // Existing code just said: event.ctrlKey || restrictedKeys.includes(event.key);
-            // Which blocks ALL Ctrl combos. We can keep that strictness or use the specific list.
-            // The user asked for "validar que las combinaciones ... se incluyan igual ... windows y mac".
-            // So I will apply the same strictness to Mac (Cmd key).
 
             const restrictedKeys = ['F12', 'F11'];
 
             if (isCtrlOfTheOS || restrictedKeys.includes(e.key)) {
-                // Allow some helpful shortcuts? usually no in exams.
-                // Maybe allow Ctrl+R (Refresh)? No, usually blocked.
-                // So blocking all Cmd/Ctrl is fine for exams.
                 e.preventDefault();
-                registerExamStrike("Restricted Key / Modifier");
+                registerExamStrike("Restricted Key / Modifier", 'Uso de tecla o combinación bloqueada en simulador', e);
             }
         });
         // Navegación personalizada por recuadros

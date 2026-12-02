@@ -1,27 +1,156 @@
-// Student Global Security Script
-
-// Student Global Security Script
-
+// Student Global Security Script (Legacy Production)
 (function () {
-    // Use injected routes or fallbacks (fallbacks mainly for dev/local if variable missing)
     const registerStrikeEndpoint = window.sapiusRoutes?.registerStrike || '/alumno/register-strike';
     const lockedUrl = window.sapiusRoutes?.locked || '/alumno/cuenta-bloqueada';
     let isWarningActive = false;
     const maxStrikes = 100;
+    let isBlocked = false;
 
     function getCsrfToken() {
         return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
     }
 
-    let isBlocked = false;
+    function detectClient() {
+        const ua = (navigator.userAgent || '').toLowerCase();
+        return (ua.includes('electron') || Boolean(window.electronAPI)) ? 'Electron' : 'Web';
+    }
 
-    function registerGlobalPanelStrike(reason) {
-        if (isWarningActive || isBlocked) return;
+    function detectOS() {
+        const p = (navigator.platform || navigator.userAgent || '').toLowerCase();
+        if (p.includes('win')) return 'Windows';
+        if (p.includes('mac')) return 'macOS';
+        if (p.includes('linux')) return 'Linux';
+        return 'Unknown';
+    }
+
+    function formatKeyLabel(key, code) {
+        if (code === 'ShiftLeft') return 'Shift Izquierdo';
+        if (code === 'ShiftRight') return 'Shift Derecho';
+        if (code === 'ControlLeft') return 'Ctrl Izquierdo';
+        if (code === 'ControlRight') return 'Ctrl Derecho';
+        if (code === 'AltLeft') return 'Alt Izquierdo';
+        if (code === 'AltRight' || key === 'AltGraph') return 'AltGr';
+        if (code === 'MetaLeft' || code === 'OSLeft') return 'Win/Cmd Izq';
+        if (code === 'MetaRight' || code === 'OSRight') return 'Win/Cmd Der';
+        if (key === 'PrintScreen' || key === 'Snapshot' || code === 'PrintScreen') return 'ImprPant';
+        if (key === ' ') return 'Espacio';
+        if (key && key.length === 1) return key.toUpperCase();
+        return key || code || 'Tecla';
+    }
+
+    function describeKeyEvent(eventObj, fallbackCombo) {
+        if (!eventObj) {
+            return fallbackCombo ? { combo: fallbackCombo } : {};
+        }
+
+        if (typeof eventObj.key !== 'undefined' && typeof eventObj.preventDefault === 'function') {
+            const modifiers = [];
+            const isAltGraph =
+                (typeof eventObj.getModifierState === 'function' && eventObj.getModifierState('AltGraph')) ||
+                (eventObj.ctrlKey && eventObj.altKey);
+
+            if (isAltGraph) {
+                modifiers.push('AltGr');
+            } else {
+                if (eventObj.ctrlKey) modifiers.push('Ctrl');
+                if (eventObj.altKey) modifiers.push('Alt');
+            }
+            if (eventObj.shiftKey) modifiers.push('Shift');
+            if (eventObj.metaKey) modifiers.push(detectOS() === 'macOS' ? 'Cmd' : 'Win');
+
+            const isModifierOnly = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS'].includes(eventObj.key);
+            const keyLabel = formatKeyLabel(eventObj.key, eventObj.code || '');
+            const parts = modifiers.slice();
+
+            if (isModifierOnly) {
+                return {
+                    key: eventObj.key,
+                    code: eventObj.code || null,
+                    modifiers: modifiers,
+                    combo: modifiers.length > 1 ? modifiers.join(' + ') : keyLabel,
+                    event_type: eventObj.type || 'keydown'
+                };
+            }
+
+            if (keyLabel && !parts.includes(keyLabel)) {
+                parts.push(keyLabel);
+            }
+
+            return {
+                key: eventObj.key,
+                code: eventObj.code || null,
+                modifiers: modifiers,
+                combo: parts.join(' + ') || fallbackCombo || null,
+                event_type: eventObj.type || 'keydown'
+            };
+        }
+
+        if (eventObj.type) {
+            const map = {
+                contextmenu: 'Clic Derecho',
+                copy: 'Copiar',
+                cut: 'Cortar',
+                paste: 'Pegar'
+            };
+            return {
+                combo: fallbackCombo || map[eventObj.type] || null,
+                event_type: eventObj.type
+            };
+        }
+
+        return eventObj;
+    }
+
+    function resolveContext(overrides) {
+        const base = window.sapiusSecurityContext || {};
+        const pageTitleEl = document.querySelector('.page-title');
+        const inferredScreen = base.screen || (pageTitleEl ? pageTitleEl.textContent.trim() : null) || document.title || 'Plataforma Alumno';
+
+        return Object.assign({
+            screen: inferredScreen,
+            screen_type: base.screen_type || 'panel',
+            course: base.course || null,
+            resource: base.resource || null,
+            location_detail: typeof base.getLocationDetail === 'function' ? base.getLocationDetail() : (base.location_detail || null),
+            url: window.location.pathname + window.location.search,
+            client: detectClient(),
+            os: detectOS()
+        }, overrides || {});
+    }
+
+    function buildPayload(action, summary, eventObj, overrides) {
+        const keyMeta = describeKeyEvent(eventObj);
+        const ctx = resolveContext(overrides);
+
+        return Object.assign({
+            action: action,
+            details: summary || action,
+            reason: summary || action,
+            key: keyMeta.key || null,
+            code: keyMeta.code || null,
+            combo: keyMeta.combo || null,
+            modifiers: keyMeta.modifiers || [],
+            event_type: keyMeta.event_type || null
+        }, ctx);
+    }
+
+    window.SapiusSecurity = {
+        describeKeyEvent: describeKeyEvent,
+        detectClient: detectClient,
+        detectOS: detectOS,
+        resolveContext: resolveContext,
+        buildPayload: buildPayload
+    };
+
+    function registerGlobalPanelStrike(reason, summary, eventObj) {
+        if (window.sapiusCustomSecurityActive || isWarningActive || isBlocked) return;
         isWarningActive = true;
 
         const overlay = document.getElementById('warning-overlay');
         const contador = document.getElementById('contador-intentos');
-        const msg = document.getElementById('strike-msg') || (contador ? contador : null); // Fallback to contador if generic msg missing
+        const msg = document.getElementById('strike-msg') || (contador ? contador : null);
+
+        const payload = buildPayload(reason, summary || reason, eventObj);
 
         fetch(registerStrikeEndpoint, {
             method: 'POST',
@@ -30,39 +159,31 @@
                 'X-CSRF-TOKEN': getCsrfToken(),
                 'Accept': 'application/json'
             },
-            body: JSON.stringify({ action: reason })
+            body: JSON.stringify(payload)
         })
             .then(response => {
-                // Check if response is actually JSON
                 const contentType = response.headers.get("content-type");
                 if (contentType && contentType.indexOf("application/json") !== -1) {
                     return response.json();
                 } else {
                     return response.text().then(text => {
-                        throw new Error("Server response was not JSON: " + text.substring(0, 100)); // Log first 100 chars of HTML
+                        throw new Error("Server response was not JSON: " + text.substring(0, 100));
                     });
                 }
             })
             .then(data => {
-                console.log(`Global Strike registered: ${reason}`, data);
-
                 if (msg && overlay) {
-                    // Update UI to show Risk Level instead of attempt count
-                    // Using Math.min to cap at 100 for display
                     const currentScore = Math.min(data.strikes || 0, 100);
-
                     if (msg.id === 'contador-intentos') {
                         msg.textContent = `Nivel de Riesgo: ${currentScore}% — ${currentScore < 100 ? 'Evite acciones indebidas' : '⚠️ Cuenta Bloqueada'}`;
                     } else {
-                        // Generic message element
                         msg.textContent = `Advertencia: Nivel de Riesgo ${currentScore}%`;
                     }
-
                     overlay.style.display = 'flex';
                 }
 
                 if (data.status === 'blocked' || (data.strikes && data.strikes >= maxStrikes)) {
-                    isBlocked = true; // Stop further local processing
+                    isBlocked = true;
                     setTimeout(() => {
                         window.location.href = lockedUrl;
                     }, 2000);
@@ -79,7 +200,6 @@
             });
     }
 
-    // Helper to check if target is an allowed input
     function isAllowedInput(target) {
         if (!target) return false;
         const el = target.nodeType === 3 ? target.parentElement : target;
@@ -97,66 +217,63 @@
         return false;
     }
 
-    // 1. Disable Right Click
     document.addEventListener('contextmenu', function (e) {
-        if (isAllowedInput(e.target)) return true; // Allow context menu on inputs
+        if (window.sapiusCustomSecurityActive) return;
+        if (isAllowedInput(e.target)) return true;
         e.preventDefault();
-        registerGlobalPanelStrike('Right Click');
+        registerGlobalPanelStrike('Right Click', 'Intento de clic derecho detectado', e);
         return false;
     });
 
-    // 2. Disable Cut, Copy, Paste
     document.addEventListener('copy', function (e) {
+        if (window.sapiusCustomSecurityActive) return;
         if (isAllowedInput(e.target)) return true;
         e.preventDefault();
-        registerGlobalPanelStrike('Copy');
+        registerGlobalPanelStrike('Copy', 'Intento de copiar contenido', e);
     });
 
     document.addEventListener('cut', function (e) {
+        if (window.sapiusCustomSecurityActive) return;
         if (isAllowedInput(e.target)) return true;
         e.preventDefault();
-        registerGlobalPanelStrike('Cut');
+        registerGlobalPanelStrike('Cut', 'Intento de cortar contenido', e);
     });
 
     document.addEventListener('paste', function (e) {
-        // Always allow paste in inputs
+        if (window.sapiusCustomSecurityActive) return;
         if (isAllowedInput(e.target)) return true;
         e.preventDefault();
-        registerGlobalPanelStrike('Paste');
+        registerGlobalPanelStrike('Paste', 'Intento de pegar contenido', e);
     });
 
-    // Modern browsers use selectstart
     document.addEventListener('selectstart', function (e) {
+        if (window.sapiusCustomSecurityActive) return;
         if (isAllowedInput(e.target)) return true;
         e.preventDefault();
         return false;
     });
 
-    // 4. Restricted Keys
     function handleGlobalKey(e) {
-        // Si la tecla se presiona dentro de un input de salto de página o campo de texto
+        if (window.sapiusCustomSecurityActive) return;
+
         if (isAllowedInput(e.target)) {
-            // Permitir únicamente números 0-9, Backspace, Delete y Enter
             if (isAllowedStrictKey(e)) {
                 return true;
             }
-            // Bloquear cualquier otra tecla (Tab, flechas, letras, Shift, Ctrl, Alt, Cmd) sin registrar strike
             e.preventDefault();
             e.stopPropagation();
             return false;
         }
 
-        // Volume Keys - Handled as Low Severity
         if (['AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute'].includes(e.key)) {
             e.preventDefault();
-            registerGlobalPanelStrike('Volume Key');
+            registerGlobalPanelStrike('Volume Key', 'Tecla de volumen bloqueada', e);
             return;
         }
 
-        // Windows PrintScreen
         if (e.key === 'PrintScreen' || e.keyCode === 44) {
             e.preventDefault();
-            registerGlobalPanelStrike('PrintScreen');
+            registerGlobalPanelStrike('PrintScreen', 'Intento de captura de pantalla (ImprPant)', e);
             return;
         }
 
@@ -164,57 +281,51 @@
         const isCtrlOfTheOS = isMac ? e.metaKey : e.ctrlKey;
         const isShift = e.shiftKey;
 
-        // Shift Key Restriction (Any use of Shift)
         if (e.key === 'Shift' || isShift) {
             e.preventDefault();
-            registerGlobalPanelStrike("Restricted Key / Modifier");
+            registerGlobalPanelStrike('Restricted Key / Modifier', 'Uso de tecla Shift / modificador bloqueado', e);
             return;
         }
 
-        // Mac Screenshots: Cmd+Shift+3, 4, 5
         if (isMac && e.metaKey && e.shiftKey && ['3', '4', '5'].includes(e.key)) {
             e.preventDefault();
-            registerGlobalPanelStrike("Mac Screenshot");
+            registerGlobalPanelStrike('Mac Screenshot', 'Intento de captura en Mac', e);
             return;
         }
 
-        // Windows Snipping Tool (Win + Shift + S)
         if (!isMac && e.metaKey && e.shiftKey && (e.key === 's' || e.key === 'S')) {
             e.preventDefault();
-            registerGlobalPanelStrike("Snipping Tool");
+            registerGlobalPanelStrike('Snipping Tool', 'Intento de captura con Herramienta de Recortes', e);
             return;
         }
 
-        // Block Ctrl/Cmd + P (Print), S (Save), C (Copy), U (View Source)
         if (isCtrlOfTheOS && ['p', 's', 'c', 'u'].includes(e.key.toLowerCase())) {
             e.preventDefault();
-            registerGlobalPanelStrike(`Shortcut ${e.key}`);
+            registerGlobalPanelStrike(`Shortcut ${e.key}`, `Atajo de teclado bloqueado (${e.key.toUpperCase()})`, e);
             return;
         }
 
-        // DevTools F12
         if (e.key === 'F12') {
             e.preventDefault();
-            registerGlobalPanelStrike("F12");
+            registerGlobalPanelStrike('F12', 'Intento de abrir consola (F12)', e);
             return;
         }
 
-        // DevTools Ctrl+Shift+I/J/C
         if (isCtrlOfTheOS && isShift && ['i', 'j', 'c'].includes(e.key.toLowerCase())) {
             e.preventDefault();
-            registerGlobalPanelStrike("DevTools");
+            registerGlobalPanelStrike('DevTools', 'Intento de abrir herramientas de desarrollo', e);
             return;
         }
     }
 
     document.addEventListener('keydown', handleGlobalKey);
     document.addEventListener('keyup', (e) => {
+        if (window.sapiusCustomSecurityActive) return;
         if (e.key === 'PrintScreen' || e.keyCode === 44) {
             e.preventDefault();
         }
     });
 
-    // CSS for unselectable text as backup
     const style = document.createElement('style');
     style.innerHTML = `
         body {
@@ -225,5 +336,4 @@
         }
     `;
     document.head.appendChild(style);
-
 })();

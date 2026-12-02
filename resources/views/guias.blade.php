@@ -223,18 +223,52 @@
             let strikes = 0;
             const maxStrikes = 3;
 
-            function registerStrike(reason) {
+            function describeGuiaKey(e) {
+                if (!e || typeof e.key === 'undefined') return {};
+                const mods = [];
+                if (e.ctrlKey) mods.push('Ctrl');
+                if (e.altKey) mods.push('Alt');
+                if (e.shiftKey) mods.push('Shift');
+                if (e.metaKey) mods.push('Win/Cmd');
+                const keyLabel = (e.key === 'PrintScreen' || e.keyCode === 44) ? 'ImprPant' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+                const parts = mods.slice();
+                if (keyLabel && !parts.includes(keyLabel)) parts.push(keyLabel);
+                return {
+                    key: e.key,
+                    code: e.code || null,
+                    modifiers: mods,
+                    combo: parts.join(' + '),
+                    event_type: e.type || 'keydown'
+                };
+            }
+
+            function registerStrike(reason, summary, eventObj) {
                 const msg = document.getElementById('strike-msg');
                 const warning = document.getElementById('warning-overlay');
+                const keyMeta = eventObj && eventObj.type === 'contextmenu'
+                    ? { combo: 'Clic Derecho', event_type: 'contextmenu' }
+                    : describeGuiaKey(eventObj);
+
+                const payload = Object.assign({
+                    action: reason,
+                    details: summary || reason,
+                    screen: 'Visor de Guía PDF',
+                    screen_type: 'guia',
+                    resource: document.title || 'Guía PDF',
+                    url: window.location.pathname + window.location.search,
+                    client: (navigator.userAgent || '').toLowerCase().includes('electron') ? 'Electron' : 'Web',
+                    os: navigator.platform || 'Unknown'
+                }, keyMeta);
 
                 // Call backend first to register and get accurate count
                 fetch('{{ route('alumno.register-strike') }}', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute(
-                                'content')
-                        }
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                        },
+                        body: JSON.stringify(payload)
                     })
                     .then(response => response.json())
                     .then(data => {
@@ -249,11 +283,11 @@
                             }, 2000);
                         } else if (data.status === 'warning') {
                             strikes = data.strikes; // Sync local strikes with DB
-                            msg.textContent = `Advertencia ${strikes} de ${maxStrikes}`;
+                            msg.textContent = `Nivel de Riesgo: ${Math.min(strikes, 100)}%`;
                             warning.style.display = 'flex';
 
                             setTimeout(() => {
-                                if (strikes < maxStrikes) warning.style.display = 'none';
+                                if (strikes < 100) warning.style.display = 'none';
                             }, 4000);
                         }
                     })
@@ -297,7 +331,7 @@
                 if (e.key === 'PrintScreen' || e.keyCode === 44) {
                     e.preventDefault();
                     if (document.getElementById('warning-overlay').style.display !== 'flex') registerStrike(
-                        "PrintScreen");
+                        "PrintScreen", "Intento de captura de pantalla (ImprPant)", e);
                     return;
                 }
 
@@ -308,28 +342,28 @@
                 // Mac Screenshots: Cmd+Shift+3, 4, 5
                 if (isMac && e.metaKey && e.shiftKey && ['3', '4', '5'].includes(e.key)) {
                     e.preventDefault();
-                    registerStrike("Mac Screenshot");
+                    registerStrike("Mac Screenshot", "Intento de captura en Mac", e);
                     return;
                 }
 
                 // Block Ctrl/Cmd + P (Print), S (Save), C (Copy)
                 if (isCtrlOfTheOS && ['p', 's', 'c', 'u'].includes(e.key.toLowerCase())) {
                     e.preventDefault();
-                    registerStrike(`Shortcut ${e.key}`);
+                    registerStrike(`Shortcut ${e.key}`, `Atajo bloqueado (${e.key.toUpperCase()})`, e);
                     return;
                 }
 
                 // DevTools F12
                 if (e.key === 'F12') {
                     e.preventDefault();
-                    registerStrike("F12");
+                    registerStrike("F12", "Intento de abrir consola (F12)", e);
                     return;
                 }
 
                 // DevTools Ctrl+Shift+I/J/C
                 if (isCtrlOfTheOS && isShift && ['i', 'j', 'c'].includes(e.key.toLowerCase())) {
                     e.preventDefault();
-                    registerStrike("DevTools");
+                    registerStrike("DevTools", "Intento de abrir herramientas de desarrollo", e);
                     return;
                 }
             }
@@ -345,7 +379,7 @@
             // Block Right Click
             document.addEventListener('contextmenu', function(e) {
                 e.preventDefault();
-                registerStrike("Right Click");
+                registerStrike("Right Click", "Intento de clic derecho en guía", e);
             });
         });
     </script>

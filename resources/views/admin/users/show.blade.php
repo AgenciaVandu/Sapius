@@ -105,8 +105,9 @@
         <thead class="thead-light">
             <tr>
                 <th>Fecha/Hora</th>
-                <th>Acción</th>
-                <th>Detalles/Puntos</th>
+                <th>Tecla / Acción</th>
+                <th>Ubicación</th>
+                <th>Puntos / Detalles / Origen</th>
             </tr>
         </thead>
         <tbody>
@@ -114,14 +115,65 @@
                 $history = \App\Models\UserStrikeHistory::where('user_id', $user->id)->latest()->get();
             @endphp
             @forelse($history as $record)
+                @php
+                    $d = \App\Helpers\StrikeDetailsHelper::decode($record->details, $record->action);
+                @endphp
                 <tr>
-                    <td>{{ $record->created_at }}</td>
-                    <td><span class="badge badge-danger">{{ $record->action }}</span></td>
-                    <td>{{ $record->details }}</td>
+                    <td class="text-nowrap align-top">{{ $record->created_at ? $record->created_at->format('d/m/Y H:i:s') : 'N/A' }}</td>
+                    <td class="align-top">
+                        @if(!empty($d['combo']))
+                            <div class="mb-1">{!! \App\Helpers\StrikeDetailsHelper::renderKeyBadgesHtml($d['combo'], 'badge badge-dark px-2 py-1') !!}</div>
+                        @endif
+                        @if(!empty($d['code']) || !empty($d['key']))
+                            <div class="text-muted small font-monospace">
+                                {{ !empty($d['code']) ? 'code: '.$d['code'] : '' }} {{ !empty($d['key']) ? 'key: '.$d['key'] : '' }}
+                            </div>
+                        @endif
+                        <span class="badge badge-danger">{{ $record->action }}</span>
+                    </td>
+                    <td class="align-top small">
+                        @if(!empty($d['screen']))
+                            <div><span class="badge badge-info">{{ $d['screen'] }}</span></div>
+                        @endif
+                        @if(!empty($d['course']))
+                            <div><strong>Curso:</strong> {{ $d['course'] }}</div>
+                        @endif
+                        @if(!empty($d['resource']))
+                            <div><strong>Recurso:</strong> {{ $d['resource'] }}</div>
+                        @endif
+                        @if(!empty($d['location_detail']))
+                            <div class="text-muted">{{ $d['location_detail'] }}</div>
+                        @endif
+                        @if(!empty($d['url']))
+                            <div class="text-muted font-monospace" style="font-size: 11px;">{{ $d['url'] }}</div>
+                        @endif
+                        @if(empty($d['screen']) && empty($d['course']) && empty($d['resource']) && empty($d['url']))
+                            <span class="text-muted">Ubicación no capturada</span>
+                        @endif
+                    </td>
+                    <td class="align-top small">
+                        <div class="mb-1">
+                            @if($d['grave_block'])
+                                <span class="badge badge-dark">Bloqueo Retro</span>
+                            @endif
+                            @if($d['points'] !== null)
+                                <span class="badge badge-secondary">+{{ $d['points'] }} pts{{ $d['total_strikes'] !== null ? ' → '.$d['total_strikes'].'/100' : '' }}</span>
+                            @endif
+                            @if(!$d['is_structured'])
+                                <span class="badge badge-light border">Histórico</span>
+                            @endif
+                        </div>
+                        <div>{{ $d['summary'] }}</div>
+                        @if(!empty($d['source']) || !empty($d['client']) || !empty($d['os']))
+                            <div class="text-muted mt-1" style="font-size: 11px;">
+                                {{ implode(' · ', array_filter([!empty($d['source']) ? strtoupper($d['source']) : null, $d['client'], $d['os']])) }}
+                            </div>
+                        @endif
+                    </td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="3" class="text-center">No hay registros de advertencias.</td>
+                    <td colspan="4" class="text-center">No hay registros de advertencias.</td>
                 </tr>
             @endforelse
         </tbody>

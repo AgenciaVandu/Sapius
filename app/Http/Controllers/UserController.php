@@ -319,11 +319,11 @@ class UserController extends Controller
     {
         $user = Auth::user();
         if ($user) {
-            $action = $request->input('action', 'Unknown');
-            $details = $request->input('details', "Points: 10");
+            $action = (string) ($request->input('action') ?: $request->input('reason') ?: 'Unknown');
+            $rawDetails = (string) ($request->input('details') ?: $request->input('reason') ?: '');
             $points = 10; // Default
 
-            $isFeedbackMode = ($details === 'Feedback Mode');
+            $isFeedbackMode = $request->boolean('feedback_mode') || $request->boolean('feedbackMode') || ($rawDetails === 'Feedback Mode');
 
             // Map actions to severity points (Threshold = 100)
             // High Intent (34 pts -> 3 strikes to block)
@@ -347,16 +347,14 @@ class UserController extends Controller
                 $points = 0;
             }
 
-            // --- IMMEDIATE BLOCK FOR FEEDBACK MODE ---
-            if ($isFeedbackMode && $points > 0) {
+            $graveBlock = ($isFeedbackMode && $points > 0);
+            if ($graveBlock) {
                 $points = 100;
-                $details = "se tocaron teclas prohibidas en la retro y es un bloqueo grabe";
             }
 
             $user->strikes += $points;
 
             $status = 'warning';
-            // Limit is notionally 100
             if ($user->strikes >= 100) {
                 $user->is_blocked = true;
                 $status = 'blocked';
@@ -364,11 +362,38 @@ class UserController extends Controller
 
             $user->save();
 
-            // Register History with points/details
+            $summary = trim($rawDetails);
+            if ($summary === '' || strcasecmp($summary, 'Feedback Mode') === 0 || strcasecmp($summary, 'Exam Mode') === 0) {
+                $summary = $action;
+            }
+
+            $encodedDetails = \App\Helpers\StrikeDetailsHelper::encode([
+                'action' => $action,
+                'summary' => $summary,
+                'key' => $request->input('key'),
+                'code' => $request->input('code'),
+                'combo' => $request->input('combo'),
+                'modifiers' => $request->input('modifiers', []),
+                'event_type' => $request->input('event_type'),
+                'screen' => $request->input('screen'),
+                'screen_type' => $request->input('screen_type'),
+                'course' => $request->input('course'),
+                'resource' => $request->input('resource'),
+                'location_detail' => $request->input('location_detail'),
+                'url' => $request->input('url'),
+                'points' => $points,
+                'total_strikes' => (int) $user->strikes,
+                'feedback_mode' => $isFeedbackMode,
+                'grave_block' => $graveBlock,
+                'source' => 'production',
+                'client' => $request->input('client', 'Web'),
+                'os' => $request->input('os'),
+            ]);
+
             \App\Models\UserStrikeHistory::create([
                 'user_id' => $user->id,
                 'action' => $action,
-                'details' => $details,
+                'details' => $encodedDetails,
             ]);
 
             return response()->json([

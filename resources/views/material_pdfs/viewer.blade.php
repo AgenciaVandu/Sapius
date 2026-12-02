@@ -768,6 +768,7 @@
         // ----------------------------------------------------
         // SISTEMA ANTI-PLAGIO Y PROTECCIÓN DE CONTENIDO (CTRL BLOCK)
         // ----------------------------------------------------
+        window.sapiusCustomSecurityActive = true;
         let strikeCount = 0;
         const maxStrikes = 3;
 
@@ -798,13 +799,48 @@
         </div>`;
         document.body.insertAdjacentHTML('beforeend', modalHtml);
 
-        function triggerStrike(reason) {
+        function triggerStrike(reason, action, eventObj) {
             strikeCount++;
             document.getElementById('strike-counter-num').innerText = strikeCount;
             document.getElementById('plagiarism-modal-message').innerText = reason || 'El uso de atajos de teclado (Ctrl/Cmd) o la copia de contenido está prohibido.';
-            
+
             // Ocultar contenido del PDF al activar strike
             hidePdfContainer();
+
+            const payload = window.SapiusSecurity
+                ? window.SapiusSecurity.buildPayload(action || 'Restricted Key / Modifier', reason, eventObj, {
+                    screen: 'Material PDF Interactivo',
+                    screen_type: 'interactive_pdf',
+                    course: @json(optional(optional($material->leccion)->Curso)->titulo ?? ''),
+                    resource: @json($material->titulo ?? 'Material PDF')
+                })
+                : {
+                    action: action || 'Restricted Key / Modifier',
+                    details: reason,
+                    screen: 'Material PDF Interactivo',
+                    screen_type: 'interactive_pdf',
+                    resource: @json($material->titulo ?? 'Material PDF'),
+                    url: window.location.pathname + window.location.search
+                };
+
+            fetch("{{ route('alumno.register-strike') }}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': "{{ csrf_token() }}"
+                },
+                body: JSON.stringify(payload)
+            })
+            .then(function(res) { return res.json(); })
+            .then(function(data) {
+                if (data && (data.status === 'blocked' || (data.strikes && data.strikes >= 100))) {
+                    window.location.href = "{{ route('alumno.locked') }}";
+                }
+            })
+            .catch(function(err) {
+                console.error('Error registering PDF strike:', err);
+            });
 
             if (window.$ && $('#plagiarismWarningModal').length) {
                 $('#plagiarismWarningModal').modal('show');
@@ -860,7 +896,7 @@
         // Bloquear menú contextual (click derecho)
         document.addEventListener('contextmenu', function(e) {
             e.preventDefault();
-            triggerStrike("El menú contextual (clic derecho) está desactivado para prevenir la copia no autorizada.");
+            triggerStrike("El menú contextual (clic derecho) está desactivado para prevenir la copia no autorizada.", "Right Click", e);
         });
 
         function isPageInput(target) {
@@ -901,7 +937,7 @@
                 if (e.key === 'Control' || e.key === 'Meta' || forbiddenKeys.includes(keyLower)) {
                     e.preventDefault();
                     e.stopPropagation();
-                    triggerStrike("Está completamente bloqueado el uso de la tecla Ctrl / Cmd y atajos de copia o inspección.");
+                    triggerStrike("Está completamente bloqueado el uso de la tecla Ctrl / Cmd y atajos de copia o inspección.", "Restricted Key / Modifier", e);
                     return false;
                 }
             }
@@ -909,7 +945,7 @@
             // Bloquear F12 o herramientas de desarrollador
             if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i' || e.key === 'J' || e.key === 'j'))) {
                 e.preventDefault();
-                triggerStrike("Acceso a Herramientas de Desarrollador bloqueado.");
+                triggerStrike("Acceso a Herramientas de Desarrollador bloqueado.", e.key === 'F12' ? 'F12' : 'DevTools', e);
                 return false;
             }
         });
@@ -917,11 +953,11 @@
         // Prevenir copiar / cortar directo
         document.addEventListener('copy', function(e) {
             e.preventDefault();
-            triggerStrike("Intentaste copiar contenido del documento.");
+            triggerStrike("Intentaste copiar contenido del documento.", "Copy", e);
         });
         document.addEventListener('cut', function(e) {
             e.preventDefault();
-            triggerStrike("Intentaste cortar contenido del documento.");
+            triggerStrike("Intentaste cortar contenido del documento.", "Cut", e);
         });
     </script>
 @endsection

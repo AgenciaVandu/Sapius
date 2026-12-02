@@ -169,7 +169,7 @@
             locked: "{{ route('alumno.locked') }}"
         };
     </script>
-    <script src="{{ asset('js/student-security.js') }}"></script>
+    <script src="{{ asset('js/student-security.js') }}?v=20261202"></script>
     @endif
 
     @yield('javascript')
