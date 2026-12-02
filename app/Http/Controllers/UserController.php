@@ -323,7 +323,7 @@ class UserController extends Controller
             $rawDetails = (string) ($request->input('details') ?: $request->input('reason') ?: '');
             $points = 10; // Default
 
-            $isFeedbackMode = $request->boolean('feedback_mode') || $request->boolean('feedbackMode') || ($rawDetails === 'Feedback Mode');
+            $isFeedbackMode = filter_var($request->input('feedback_mode', false), FILTER_VALIDATE_BOOLEAN) || filter_var($request->input('feedbackMode', false), FILTER_VALIDATE_BOOLEAN) || ($rawDetails === 'Feedback Mode');
 
             // Map actions to severity points (Threshold = 100)
             // High Intent (34 pts -> 3 strikes to block)
