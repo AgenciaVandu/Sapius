@@ -424,16 +424,19 @@ class CursoProgramadoController extends Controller
 
 
     public function viewGuia(Request $request){
-
-        /* dd($request); */
+        $courseTitle = null;
+        if ($request->curso_programado_id) {
+            $cp = CursoProgramado::with('Curso')->find($request->curso_programado_id);
+            $courseTitle = optional(optional($cp)->Curso)->titulo;
+        }
 
         if($request->file){
             $file = $request->file;
-            return view('guias')->with('file',$file)->with('titulo','Contenido Protegido');
+            return view('guias')->with('file',$file)->with('titulo','Contenido Protegido')->with('course_title', $courseTitle);
         }else{
             $file = FileGuia::where('curso_programado_id', $request->curso_programado_id)->first();
             $file = 'alumno/medias/archivo/'.$file->url;
-            return view('guias')->with('file',$file)->with('titulo','Contenido Protegido');
+            return view('guias')->with('file',$file)->with('titulo','Contenido Protegido')->with('course_title', $courseTitle);
         }
     }
 

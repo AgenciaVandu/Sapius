@@ -131,7 +131,7 @@
     <script src="{{ asset('js/html2canvas.min.js') }}"></script>
     <script src="{{ asset('js/three.min.js') }}"></script>
     <script src="{{ asset('js/pdf.min.js') }}"></script>
-    <script src="{{ asset('js/3dflipbook.js') }}"></script>
+    <script src="{{ asset('js/3dflipbook.js') }}?v=20261202"></script>
 
     <script>
         var options = {
@@ -222,6 +222,22 @@
         document.addEventListener("DOMContentLoaded", function() {
             let strikes = 0;
             const maxStrikes = 3;
+            let lastStrikeAt = 0;
+
+            function formatGuiaKeyLabel(key, code) {
+                if (code === 'ShiftLeft') return 'Shift Izquierdo';
+                if (code === 'ShiftRight') return 'Shift Derecho';
+                if (code === 'ControlLeft') return 'Ctrl Izquierdo';
+                if (code === 'ControlRight') return 'Ctrl Derecho';
+                if (code === 'AltLeft') return 'Alt Izquierdo';
+                if (code === 'AltRight' || key === 'AltGraph') return 'AltGr';
+                if (code === 'MetaLeft' || code === 'OSLeft') return 'Win/Cmd Izq';
+                if (code === 'MetaRight' || code === 'OSRight') return 'Win/Cmd Der';
+                if (key === 'PrintScreen' || key === 'Snapshot' || code === 'PrintScreen') return 'ImprPant';
+                if (key === ' ') return 'Espacio';
+                if (key && key.length === 1) return key.toUpperCase();
+                return key || code || 'Tecla';
+            }
 
             function describeGuiaKey(e) {
                 if (!e || typeof e.key === 'undefined') return {};
@@ -229,9 +245,19 @@
                 if (e.ctrlKey) mods.push('Ctrl');
                 if (e.altKey) mods.push('Alt');
                 if (e.shiftKey) mods.push('Shift');
-                if (e.metaKey) mods.push('Win/Cmd');
-                const keyLabel = (e.key === 'PrintScreen' || e.keyCode === 44) ? 'ImprPant' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+                if (e.metaKey) mods.push((navigator.platform || '').toUpperCase().indexOf('MAC') >= 0 ? 'Cmd' : 'Win');
+                const isModifierOnly = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS'].includes(e.key);
+                const keyLabel = formatGuiaKeyLabel(e.key, e.code || '');
                 const parts = mods.slice();
+                if (isModifierOnly) {
+                    return {
+                        key: e.key,
+                        code: e.code || null,
+                        modifiers: mods,
+                        combo: mods.length > 1 ? mods.join(' + ') : keyLabel,
+                        event_type: e.type || 'keydown'
+                    };
+                }
                 if (keyLabel && !parts.includes(keyLabel)) parts.push(keyLabel);
                 return {
                     key: e.key,
@@ -242,7 +268,19 @@
                 };
             }
 
+            function getCurrentGuiaPage() {
+                try {
+                    const inp = document.querySelector('.f3d-page-number, input.inp-page');
+                    if (inp && inp.value) return 'Página ' + inp.value;
+                } catch (err) {}
+                return null;
+            }
+
             function registerStrike(reason, summary, eventObj) {
+                const now = Date.now();
+                if (now - lastStrikeAt < 1200) return;
+                lastStrikeAt = now;
+
                 const msg = document.getElementById('strike-msg');
                 const warning = document.getElementById('warning-overlay');
                 const keyMeta = eventObj && eventObj.type === 'contextmenu'
@@ -254,7 +292,9 @@
                     details: summary || reason,
                     screen: 'Visor de Guía PDF',
                     screen_type: 'guia',
-                    resource: document.title || 'Guía PDF',
+                    course: @json(isset($course_title) ? $course_title : null),
+                    resource: @json(basename(isset($file) ? $file : 'Guía PDF')),
+                    location_detail: getCurrentGuiaPage(),
                     url: window.location.pathname + window.location.search,
                     client: (navigator.userAgent || '').toLowerCase().includes('electron') ? 'Electron' : 'Web',
                     os: navigator.platform || 'Unknown'
@@ -295,7 +335,11 @@
             }
 
             // Expose for external calls if needed
-            window.mostrarAdvertenciaCaptura = () => registerStrike("External call");
+            window.mostrarAdvertenciaCaptura = (action, summary, eventObj) => registerStrike(
+                action || "Restricted Key / Modifier",
+                summary || "Tecla bloqueada en visor de guía",
+                eventObj
+            );
 
             function isPageInput(target) {
                 if (!target) return false;
